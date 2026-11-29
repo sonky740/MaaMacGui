@@ -1,6 +1,29 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "截图耗时已恢复正常。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen capture time is back to normal."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "화면 캡처 시간이 정상 범위로 돌아왔습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截图耗时已恢复正常。"
+          }
+        }
+      }
+    },
     "游戏登录认证失败，已停止自动探索。": {
       "extractionState": "manual",
       "localizations": {

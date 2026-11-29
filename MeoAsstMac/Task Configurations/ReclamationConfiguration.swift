@@ -9,6 +9,7 @@ import Foundation
 
 struct ReclamationConfiguration: MAATaskConfiguration {
     var type: MAATaskType { .Reclamation }
+    var client_type: MAAClientChannel?
 
     var theme: ReclamationTheme
     var mode: Int

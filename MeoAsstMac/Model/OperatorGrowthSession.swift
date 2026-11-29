@@ -97,6 +97,7 @@ extension MAAHandle: GrowthHandle {}
                     stageActivity: StageActivityContext,
                     planRoute: Plan = OperatorGrowthPlanner.plan(name:current:target:inventory:allowedStages:),
                     waitForTraining: () async throws -> Void = { try await Task.sleep(for: .seconds(3600)) },
+                    observe: (Int32, MaaMessage?) -> Void = { _, _ in },
                     report: (String) -> Void) async throws {
         try Task.checkCancellation()
         let roots = KoreanInputResources.roots
@@ -104,7 +105,7 @@ extension MAAHandle: GrowthHandle {}
         var candidates = request.allowedStages.isEmpty ? supported : supported.intersection(request.allowedStages)
         func inspect(fallbackEXP: Int) async throws -> GrowthState {
             report("오퍼레이터 프로필에서 정예·레벨·스킬을 확인합니다.")
-            let inspection = try await execute(.OperProgress, params: request.params(form: form, inspect: true), handle: handle)
+            let inspection = try await execute(.OperProgress, params: request.params(form: form, inspect: true), handle: handle, observe: observe)
             guard let profile = inspection.profile, profile.verified, profile.id == form.id, profile.name == form.name,
                   profile.mastery.count == 3 else {
                 throw GrowthFailure("대상 오퍼레이터의 프로필을 확인할 수 없습니다.")
@@ -124,7 +125,7 @@ extension MAAHandle: GrowthHandle {}
         func progress(params: String) async throws -> [ProgressDetail] {
             while true {
                 let result = try await execute(.OperProgress, params: params,
-                                               handle: handle)
+                                               handle: handle, observe: observe)
                 let details = result.details.filter { $0.name == form.name }
                 guard !details.isEmpty else { throw GrowthFailure("육성 결과를 확인할 수 없습니다.") }
                 if details.contains(where: { $0.reason == "ChipManufacturing" }) {
@@ -132,7 +133,7 @@ extension MAAHandle: GrowthHandle {}
                     report("듀얼 칩 생산을 시작했습니다. 창고에 반영된 뒤 정예화를 계속합니다.")
                     var delivered = false
                     for _ in 0..<3 {
-                        let scan = try await execute(.Depot, handle: handle)
+                        let scan = try await execute(.Depot, handle: handle, observe: observe)
                         if let items = scan.inventory, manufacturedStock.allSatisfy({ items[$0.key, default: 0] >= $0.value }) {
                             delivered = true
                             break
@@ -151,7 +152,7 @@ extension MAAHandle: GrowthHandle {}
 
         while true {
             report("창고를 확인하고 부족한 재료의 파밍 경로를 계산합니다.")
-            let scan = try await execute(.Depot, handle: handle)
+            let scan = try await execute(.Depot, handle: handle, observe: observe)
             guard let inventory = scan.inventory, !inventory.isEmpty else {
                 throw GrowthFailure("창고에서 최종 재고를 읽을 수 없습니다.")
             }
@@ -216,7 +217,7 @@ extension MAAHandle: GrowthHandle {}
                                          "stone": 0, "medicine_expire_days": 0, "server": "KR", "client_type": "YoStarKR"])
             let fight: Evidence
             do {
-                fight = try await execute(.Fight, params: params, handle: handle)
+                fight = try await execute(.Fight, params: params, handle: handle, observe: observe)
             } catch is StageNavigationFailed where request.allowedStages.isEmpty && inaccessibleStages < 3 {
                 candidates.remove(next.stage)
                 inaccessibleStages += 1
@@ -284,12 +285,14 @@ extension MAAHandle: GrowthHandle {}
         let mastery: [Int]
     }
 
-    private static func execute(_ type: MAATaskType, params: String = "{}", handle: any GrowthHandle) async throws -> Evidence {
+    private static func execute(_ type: MAATaskType, params: String = "{}", handle: any GrowthHandle,
+                                observe: (Int32, MaaMessage?) -> Void) async throws -> Evidence {
         // AllTasksCompleted is emitted before the core's worker returns to idle.
         while await handle.running { try await Task.sleep(for: .milliseconds(100)) }
         try Task.checkCancellation()
         let id = try await handle.appendTask(type: type, params: params)
         try Task.checkCancellation()
+        observe(id, nil)
         try await handle.start()
         var result = Evidence()
         var completed = false
@@ -303,6 +306,7 @@ extension MAAHandle: GrowthHandle {}
             }
             if message.code == .TaskChainStopped { throw CancellationError() }
             guard (try? info["taskid"] as Int32) == id else { continue }
+            observe(id, message)
             switch message.code {
             case .SubTaskError:
                 if (try? info["subtask"] as String) == "StageNavigationTask" { navigationFailed = true }

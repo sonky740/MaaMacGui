@@ -30,7 +30,22 @@ import SwiftUI
     private var handle: MAAHandle?
     @Published private(set) var growthStatus = ""
     private var growthTask: Task<Void, Never>?
+    private var growthStopSource: String?
     private var growthHandle: MAAHandle?
+    let unattended = UnattendedSession()
+    let settlement = RA4SettlementControl()
+    let stopHistory = StopHistory()
+    private var observedTaskID: Int32?
+    private var observedTaskName = ""
+    private var lastCompletedStep: String?
+    private(set) var recordedNormalTaskID: Int32?
+    private var lastFailedRecordID: UUID?
+    private var requestedStopSource: String?
+    private var observedStopReason: String?
+    @Published private(set) var manualPlay = ManualPlayGate.shared.isEnabled
+    @Published private(set) var manualPlaySaveFailed = false
+    @Published private(set) var changingManualPlay = false
+    private var initialized = false
     var growthRunning: Bool { growthTask != nil }
     private var cancellables = Set<AnyCancellable>()
 
@@ -166,6 +181,9 @@ import SwiftUI
             }
         }
 
+        $tasks.sink { [weak self] rows in
+            self?.unattended.rowsDidChange(rows)
+        }.store(in: &cancellables)
         $tasks.sink(receiveValue: writeBack).store(in: &cancellables)
         $status.sink(receiveValue: switchAwakeGuard).store(in: &cancellables)
 
@@ -183,26 +201,36 @@ import SwiftUI
 
 extension MAAViewModel {
     func initialize() async throws {
+        guard !initialized, status == .idle else { return }
         status = .pending
+        defer { if !initialized { status = .idle } }
         try await MAAProvider.shared.setUserDirectory(path: Self.userDirectory.path)
         if useWebGPU {
             try await MAAProvider.shared.setStaticOption(key: 2, value: "webgpu:0")
         }
         scheduleResourceLoad(channel: clientChannel)
         try await waitForInputResources()
+        initialized = true
         status = .idle
+        if !manualPlay { unattended.restore(using: self) }
     }
 
-    func ensureHandle(requireConnect: Bool = true) async throws {
+    func ensureHandle(requireConnect: Bool = true) async throws -> MAAHandle {
+        guard !unattended.running else { throw MAAError.handleNotRunning }
+        let permit = try ManualPlayGate.shared.permit()
         if handle == nil {
             let handle = try await MAAHandle(options: instanceOptions)
+            try ManualPlayGate.shared.validate(permit)
             self.handle = handle
             messageTask?.cancel()
 
             let messages = handle.messages
             messageTask = Task { [weak self, messages] in
                 for await message in messages {
-                    self?.processMessage(message)
+                    guard let self, !self.unattended.running else { continue }
+                    await self.observeStop(message, from: handle)
+                    self.settlement.receive(message, from: handle, model: self)
+                    self.processMessage(message)
                 }
             }
         } else {
@@ -210,19 +238,31 @@ extension MAAViewModel {
             try await handle?.apply(options: instanceOptions)
         }
 
-        guard await handle?.running == false else {
+        try ManualPlayGate.shared.validate(permit)
+        guard let handle, await !handle.running else {
             throw MAAError.handleNotRunning
         }
 
         logStore?.clearLogs()
+        requestedStopSource = nil
+        observedTaskID = nil
+        recordedNormalTaskID = nil
+        lastFailedRecordID = nil
         taskIDMap.removeAll()
         taskStatus.removeAll()
 
-        guard requireConnect, let handle else { return }
-        try await connect(handle)
+        if requireConnect { try await connect(handle) }
+        try ManualPlayGate.shared.validate(permit)
+        return handle
     }
 
-    private func connect(_ handle: MAAHandle) async throws {
+    private func startPrepared(_ handle: MAAHandle) async throws {
+        try await handle.start()
+        guard self.handle === handle, !manualPlay else { throw ManualPlayGate.Blocked() }
+        status = .busy
+    }
+
+    func connect(_ handle: MAAHandle, timeout: Duration? = nil) async throws {
 
         logTrace("ConnectingToEmulator")
         if touchMode == .MacPlayTools {
@@ -247,12 +287,26 @@ extension MAAViewModel {
             connectionProfile = "CompatMac"
         }
 
-        try await handle.connect(adbPath: adbPath, address: connectionAddress, profile: connectionProfile)
+        try await handle.connect(adbPath: adbPath, address: connectionAddress, profile: connectionProfile, timeout: timeout)
         logTrace("Running")
     }
 
-    func stop() async throws {
+    func stopForTermination(systemLogout: Bool) async {
+        let source = systemLogout ? "시스템 로그아웃" : "앱 종료"
+        let wasUnattended = unattended.running
+        await unattended.stop(preserveIntent: systemLogout, source: source)
+        guard initialized, !wasUnattended, status != .idle || growthRunning else { return }
+        do { try await stop(source: source) }
+        catch { logError(verbatim: "종료 전 작업 중지 실패 · " + error.localizedDescription) }
+    }
+
+    func stop(source: String = "사용자", reason: String = "작업 중지") async throws {
+        if unattended.running || !initialized {
+            await unattended.stop(source: source, reason: reason)
+            return
+        }
         if let growthTask {
+            growthStopSource = source
             growthTask.cancel()
             try await growthHandle?.stop()
             await growthTask.value
@@ -261,17 +315,27 @@ extension MAAViewModel {
         status = .pending
         defer { handleEarlyReturn(backTo: .busy) }
 
-        try await handle?.stop()
+        requestedStopSource = source
+        observedStopReason = reason
+        if let handle {
+            do { try await handle.stop() }
+            catch { requestedStopSource = nil; throw error }
+            if let id = observedTaskID {
+                await finishObservedStop(id: id, handle: handle, reason: observedStopReason ?? reason, source: source)
+            }
+        }
+        if let handle { settlement.end(handle, model: self) }
         status = .idle
     }
 
     func resetStatus() {
+        guard !unattended.running else { return }
         status = .idle
         medicineUsedTimes = 0
         expiringMedicineUsedTimes = 0
 
         logStore?.screencapCost = nil
-        logStore?.lastScreencapWarningLevel = 0
+        logStore?.screencapWarning = ScreencapWarning()
         logStore?.hasPrintedFPSHighTip = false
         logStore?.taskStartTime = nil
         logStore?.sanityReport = nil
@@ -290,6 +354,10 @@ extension MAAViewModel {
 
     /// Reloads the resources from the documents directory after update.
     func reloadResources(channel: MAAClientChannel) async throws {
+        guard !unattended.running else {
+            throw NSError(domain: "MAA.Unattended", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "자동 운용을 중지한 뒤 리소스를 적용하세요."])
+        }
         scheduleResourceLoad(channel: channel, documentsOnly: true)
         try await waitForInputResources()
     }
@@ -455,7 +523,7 @@ extension MAAViewModel {
 
     private func handleEarlyReturn(backTo: Status) {
         if status == .pending {
-            status = backTo
+            status = unattended.running ? .busy : backTo
         }
     }
 
@@ -463,14 +531,15 @@ extension MAAViewModel {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
     }
 
-    private var instanceOptions: MAAInstanceOptions {
+    var instanceOptions: MAAInstanceOptions {
         [
+            .LocalRecognitionEvidence: "1",
             .TouchMode: touchMode.rawValue,
             .AdbLiteEnabled: (touchMode != .MacPlayTools && useAdbLite) ? "1" : "0",
         ]
     }
 
-    private var adbPath: String {
+    var adbPath: String {
         Bundle.main.url(forAuxiliaryExecutable: "adb")!.path
     }
 }
@@ -478,14 +547,72 @@ extension MAAViewModel {
 // MARK: Daily Tasks
 
 extension MAAViewModel {
-    func tryStartTasks() async {
+    func persistManualPlay() {
+        do {
+            try ManualPlayGate.shared.enable()
+            manualPlaySaveFailed = false
+        } catch {
+            manualPlaySaveFailed = true
+            logError(verbatim: "직접 플레이를 디스크에 저장하지 못했습니다. " + error.localizedDescription)
+        }
+    }
+
+    func setManualPlay(_ enabled: Bool) async {
+        guard enabled != manualPlay, !changingManualPlay else { return }
+        changingManualPlay = true
+        defer { changingManualPlay = false }
+        if enabled {
+            persistManualPlay()
+            manualPlay = true
+        }
+
+        do {
+            let shouldStopRegular = !unattended.running && initialized && (status != .idle || growthRunning)
+            if unattended.running || !initialized || shouldStopRegular { try await stop(source: "직접 플레이") }
+            // Quit during startup can leave an active intent even when no job is running.
+            await unattended.stop(source: "직접 플레이")
+            if let handle, await handle.running {
+                try await handle.stop()
+                while await handle.running { try await Task.sleep(for: .milliseconds(50)) }
+            }
+            messageTask?.cancel()
+            handle = nil
+            if !enabled {
+                try ManualPlayGate.shared.disable()
+                manualPlay = false
+                manualPlaySaveFailed = false
+            }
+        } catch {
+            logError(verbatim: "직접 플레이 전환을 마치지 못했습니다. " + error.localizedDescription)
+        }
+    }
+
+    func setUnattendedBusy(_ busy: Bool) {
+        status = busy ? .busy : .idle
+    }
+
+    func startUnattended(_ row: DailyTask) {
+        guard !manualPlay, initialized, status == .idle else { return }
+        unattended.begin(row, using: self)
+    }
+
+    func tryStartTasks(timerPermit: UInt64? = nil) async {
+        let scheduled = timerPermit != nil
+        if let timerPermit, (try? ManualPlayGate.shared.validate(timerPermit)) == nil { return }
+        guard !manualPlay else { return }
+        if scheduled && unattended.blocksTimer(profile: dailyTaskProfile) { return }
+
         guard status == .idle else { return }
         do {
+            if !scheduled { try unattended.handBackToManual(profile: dailyTaskProfile) }
             logStore?.setDailyTasksDetailMode(.log)
             try await startTasks()
         } catch {
             let message = (error as NSError).userInfo[NSLocalizedDescriptionKey] as? String ?? String(describing: error)
             logError("StartTasksFailed: \(message)")
+            let source = manualPlay ? "직접 플레이" : (scheduled ? "MAA 예약 실행" : "MAA 작업 준비")
+            recordStop(task: "작업 대기열", source: source, reason: "시작 실패 · " + message,
+                       lastStep: nil, recognition: nil)
             logInfo("CheckSettings")
         }
     }
@@ -494,7 +621,10 @@ extension MAAViewModel {
         status = .pending
         defer { handleEarlyReturn(backTo: .idle) }
 
+        let permit = try ManualPlayGate.shared.permit()
         try await waitForInputResources()
+        try ManualPlayGate.shared.validate(permit)
+        settlement.prepare(profile: dailyTaskProfile)
         let queue = try tasks.filter(\.enabled).map { row in
             let task: MAATask
             switch row.task {
@@ -504,7 +634,8 @@ extension MAAViewModel {
                 task = .roguelike(config)
             case .mall(let config):
                 task = .mall(try config.resolvingKoreanShopFilters())
-            case .reclamation(let config):
+            case .reclamation(var config):
+                config.client_type = clientChannel
                 task = .reclamation(try config.resolvingKoreanCraftTools())
             case .startup(var config):
                 config.client_type = clientChannel
@@ -523,19 +654,17 @@ extension MAAViewModel {
             return false
         }) {
             guard await startGame(client: clientChannel) else { throw MAAError.gameStartFailed }
+            try ManualPlayGate.shared.validate(permit)
         }
 
-        try await ensureHandle()
+        let handle = try await ensureHandle()
         for row in queue {
-            if let coreID = try await handle?.appendTask(row.task) {
-                taskIDMap[coreID] = row.id
-            }
+            let coreID = try await handle.appendTask(row.task)
+            taskIDMap[coreID] = row.id
         }
 
-        try await handle?.start()
+        try await startPrepared(handle)
         logStore?.taskStartTime = .now
-
-        status = .busy
     }
 
     private func initScheduledDailyTaskTimer() {
@@ -574,15 +703,14 @@ extension MAAViewModel {
 // MARK: Copilot
 
 extension MAAViewModel {
-    func startCopilot(type: MAATaskType, params: String) async throws {
+    func startCopilot(type: MAATaskType, params: String, permit: UInt64) async throws {
+        try ManualPlayGate.shared.validate(permit)
         status = .pending
         defer { handleEarlyReturn(backTo: .idle) }
 
-        try await ensureHandle()
-        try await _ = handle?.appendTask(type: type, params: params)
-        try await handle?.start()
-
-        status = .busy
+        let handle = try await ensureHandle()
+        _ = try await handle.appendTask(type: type, params: params)
+        try await startPrepared(handle)
     }
 }
 
@@ -590,13 +718,18 @@ extension MAAViewModel {
 
 extension MAAViewModel {
     func startGrowth(_ request: OperatorGrowthRequest) {
-        guard status == .idle, growthTask == nil, clientChannel == .YoStarKR else { return }
+        guard !manualPlay, status == .idle, growthTask == nil, clientChannel == .YoStarKR else { return }
         status = .busy
+        growthStopSource = nil
         growthStatus = "육성 목표를 확인합니다."
         growthTask = Task {
+            var failure: String?
+            var taskID: Int32?
+            var lastStep: String?
             defer {
                 growthHandle = nil
                 growthTask = nil
+                growthStopSource = nil
                 status = .idle
             }
             do {
@@ -612,7 +745,11 @@ extension MAAViewModel {
                 try Task.checkCancellation()
                 try await connect(session)
                 try await OperatorGrowthSession.run(request, form: form, handle: session,
-                                                    stageActivity: .init(channel: clientChannel, activities: stageActivity)) { message in
+                                                    stageActivity: .init(channel: clientChannel, activities: stageActivity),
+                                                    observe: { id, message in
+                    taskID = id
+                    if let message, let step = Self.completedRecognitionStep(message) { lastStep = step }
+                }) { message in
                     self.growthStatus = message
                     self.logTrace(verbatim: message)
                 }
@@ -626,7 +763,16 @@ extension MAAViewModel {
                     }
                 }
                 growthStatus = Task.isCancelled ? "육성을 중지했습니다." : "육성 중단 · " + error.localizedDescription
+                failure = growthStatus
                 logTrace(verbatim: growthStatus)
+            }
+            if growthStopSource != nil || failure != nil {
+                var recognition: StopRecognition?
+                if let taskID, let growthHandle {
+                    recognition = await readStopRecognition(id: taskID, handle: growthHandle)
+                }
+                recordStop(task: "오퍼레이터 육성", source: growthStopSource ?? "MAA 육성 작업",
+                           reason: failure ?? "작업 중지", lastStep: lastStep, recognition: recognition)
             }
         }
     }
@@ -639,22 +785,18 @@ extension MAAViewModel {
             return
         }
 
-        try await ensureHandle()
-        try await _ = handle?.appendTask(type: .Recruit, params: params)
-        try await handle?.start()
-
-        status = .busy
+        let handle = try await ensureHandle()
+        _ = try await handle.appendTask(type: .Recruit, params: params)
+        try await startPrepared(handle)
     }
 
     func recognizeDepot() async throws {
         status = .pending
         defer { handleEarlyReturn(backTo: .idle) }
 
-        try await ensureHandle()
-        try await _ = handle?.appendTask(type: .Depot, params: "")
-        try await handle?.start()
-
-        status = .busy
+        let handle = try await ensureHandle()
+        _ = try await handle.appendTask(type: .Depot, params: "")
+        try await startPrepared(handle)
     }
 
     func recognizeVideo(video url: URL) async throws {
@@ -666,46 +808,40 @@ extension MAAViewModel {
             return
         }
 
-        try await ensureHandle(requireConnect: false)
-        try await _ = handle?.appendTask(type: .VideoRecognition, params: params)
-        try await handle?.start()
-
-        status = .busy
+        let handle = try await ensureHandle(requireConnect: false)
+        _ = try await handle.appendTask(type: .VideoRecognition, params: params)
+        try await startPrepared(handle)
     }
 
     func recognizeOperBox() async throws {
         status = .pending
         defer { handleEarlyReturn(backTo: .idle) }
 
-        try await ensureHandle()
-        try await _ = handle?.appendTask(type: .OperBox, params: "")
-        try await handle?.start()
-
-        status = .busy
+        let handle = try await ensureHandle()
+        _ = try await handle.appendTask(type: .OperBox, params: "")
+        try await startPrepared(handle)
     }
 
     func gachaPoll(once: Bool) async throws {
         status = .pending
         defer { handleEarlyReturn(backTo: .idle) }
 
-        try await ensureHandle()
+        let handle = try await ensureHandle()
 
         let name = once ? "GachaOnce" : "GachaTenTimes"
         let params = ["task_names": [name]]
         let data = try JSONSerialization.data(withJSONObject: params)
         let string = String(data: data, encoding: .utf8)
 
-        try await _ = handle?.appendTask(type: .Custom, params: string ?? "")
-        try await handle?.start()
-
-        status = .busy
+        _ = try await handle.appendTask(type: .Custom, params: string ?? "")
+        try await startPrepared(handle)
     }
 
     func miniGame(name: String, params: Any? = nil) async throws {
         status = .pending
         defer { handleEarlyReturn(backTo: .idle) }
 
-        try await ensureHandle()
+        let handle = try await ensureHandle()
 
         let taskParams: [String: Any?]
         if name == "StrongholdProtocol" {
@@ -718,14 +854,12 @@ extension MAAViewModel {
         let string = String(data: data, encoding: .utf8)
 
         if name == "StrongholdProtocol" {
-            try await _ = handle?.appendTask(type: .StrongholdProtocol, params: string ?? "")
+            _ = try await handle.appendTask(type: .StrongholdProtocol, params: string ?? "")
         } else {
-            try await _ = handle?.appendTask(type: .Custom, params: string ?? "")
+            _ = try await handle.appendTask(type: .Custom, params: string ?? "")
         }
 
-        try await handle?.start()
-
-        status = .busy
+        try await startPrepared(handle)
     }
 }
 
@@ -791,7 +925,8 @@ extension MAAViewModel {
 // MARK: - MaaTools Client
 
 extension MAAViewModel {
-    nonisolated func startGame(client: MAAClientChannel) async -> Bool {
+    func startGame(client: MAAClientChannel) async -> Bool {
+        guard !manualPlay else { return false }
         let appBundle = URL(fileURLWithPath: "/Users")
             .appendingPathComponent(NSUserName())
             .appendingPathComponent("Library")
@@ -815,7 +950,112 @@ extension MAAViewModel {
     }
 
     func stopGame() async throws {
+        let permit = try ManualPlayGate.shared.permit()
         guard let client = await MaaToolClient(address: connectionAddress) else { return }
+        try ManualPlayGate.shared.validate(permit)
         try await client.terminate()
+    }
+}
+
+extension MAAViewModel {
+    private func observeStop(_ message: MaaMessage, from handle: MAAHandle) async {
+        let id: Int32? = try? message.details["taskid"]
+        let what: String? = try? message.details["what"]
+        if let failure = lastFailedRecordID {
+            let status: String?
+            switch message.code {
+            case .TaskChainStart:
+                let task: String = (try? message.details["taskchain"]) ?? ""
+                status = "다음 작업 시작 · " + task
+            case .AllTasksCompleted: status = "작업 큐 종료"
+            case .TaskChainStopped: status = "작업 큐 중지"
+            default: status = nil
+            }
+            if let status {
+                do { try stopHistory.noteQueue(after: failure, status: status) }
+                catch { logWarn(verbatim: "후속 작업 기록을 저장하지 못했습니다. " + error.localizedDescription) }
+                lastFailedRecordID = nil
+            }
+        }
+        if message.code == .TaskChainStart, let id {
+            observedTaskID = id
+            observedTaskName = (try? message.details["taskchain"]) ?? ""
+            recordedNormalTaskID = nil
+            observedStopReason = nil
+            lastCompletedStep = nil
+            return
+        }
+        guard let activeID = observedTaskID else { return }
+        if let reason = message.coreStopReason {
+            requestedStopSource = "MAA 본체"
+            observedStopReason = reason
+        }
+        if message.code == .AllTasksCompleted {
+            observedTaskID = nil
+            return
+        }
+        guard id == activeID || (id == nil && message.code == .TaskChainStopped) else { return }
+        switch message.code {
+        case .SubTaskCompleted:
+            if let step = Self.completedRecognitionStep(message) { lastCompletedStep = step }
+        case .SubTaskExtraInfo where what == "RA4SettlementConfirmed" || what == "RA4SettlementUnconfirmed":
+            requestedStopSource = "정산 후 종료"
+            observedStopReason = what == "RA4SettlementConfirmed" ? "RA-4 정산 확인" : "RA-4 정산 미확인"
+        case .TaskChainError:
+            let reason: String = (try? message.details["details"]["error"]) ?? "작업 실패"
+            await finishObservedStop(id: activeID, handle: handle, reason: reason, source: "MAA 본체", taskFailed: true)
+        case .TaskChainStopped:
+            await finishObservedStop(id: activeID, handle: handle, reason: observedStopReason ?? "작업 중지",
+                                     source: requestedStopSource ?? "요청 주체 미확인")
+        default:
+            break
+        }
+    }
+
+    static func completedRecognitionStep(_ message: MaaMessage) -> String? {
+        guard message.code == .SubTaskCompleted,
+              let task: String = try? message.details["details"]["task"],
+              let algorithm: String = try? message.details["details"]["algorithm"],
+              algorithm != "JustReturn" else { return nil }
+        return task
+    }
+
+    private func finishObservedStop(id: Int32, handle: MAAHandle, reason: String, source: String, taskFailed: Bool = false) async {
+        guard observedTaskID == id else { return }
+        observedTaskID = nil
+        requestedStopSource = nil
+        let task = observedTaskName
+        let step = lastCompletedStep
+        let recognition = await readStopRecognition(id: id, handle: handle)
+        if let record = recordStop(task: task, source: source, reason: reason, lastStep: step,
+                                   recognition: recognition, taskFailed: taskFailed) {
+            recordedNormalTaskID = id
+            if taskFailed { lastFailedRecordID = record }
+        }
+    }
+
+    func readStopRecognition(id: Int32, handle: MAAHandle) async -> StopRecognition? {
+        do { return try await handle.recognitionEvidence(taskID: id) }
+        catch {
+            logWarn(verbatim: "마지막 인식 화면을 읽지 못했습니다. " + error.localizedDescription)
+            return nil
+        }
+    }
+
+    @discardableResult
+    func recordStop(task: String, source: String, reason: String, lastStep: String?, recognition: StopRecognition?,
+                    taskFailed: Bool = false) -> UUID? {
+        let record = StopRecord(task: task, source: source, reason: reason, lastStep: lastStep, recognition: recognition,
+                                queueAfterFailure: taskFailed ? "다른 작업이 이어질 수 있습니다." : nil)
+        do {
+            try stopHistory.append(record)
+            let title = taskFailed ? "작업 실패" : "정지됨"
+            logStore?.appendLog(.init(date: record.date, content: "\(title) · \(task) · \(reason)",
+                                      color: taskFailed ? .error : .info, stopRecordID: record.id))
+            return record.id
+        } catch {
+            logError(verbatim: "중지 기록을 저장하지 못했습니다. " + error.localizedDescription)
+            return nil
+        }
     }
 }

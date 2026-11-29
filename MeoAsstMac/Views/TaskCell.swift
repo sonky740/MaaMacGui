@@ -8,6 +8,7 @@
 import SwiftUI
 
 struct TaskCell<Config: MAATaskConfiguration>: View {
+    @EnvironmentObject private var viewModel: MAAViewModel
     let id: UUID
     let config: Config
 
@@ -35,6 +36,11 @@ struct TaskCell<Config: MAATaskConfiguration>: View {
         }
         .padding(.vertical, 6)
         .contextMenu {
+            if let row = viewModel.tasks.first(where: { $0.id == id }),
+               UnattendedSession.mode(for: row) != nil, viewModel.clientChannel == .YoStarKR {
+                Button("이 작업 자동 운용") { viewModel.startUnattended(row) }
+                    .disabled(viewModel.status != .idle)
+            }
             TaskButtons()
         }
     }
