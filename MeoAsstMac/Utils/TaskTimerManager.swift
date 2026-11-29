@@ -13,14 +13,16 @@ import Foundation
     private var viewModel: MAAViewModel?
     private var runningTimers: [String: RunningTimer] = [:]
 
-    private var sleepDisabled = false
-    var sleepAssertionID: IOPMAssertionID = 0
+    private var sleepAssertionID: IOPMAssertionID?
 
     private var cancellables = Set<AnyCancellable>()
 
     private init() {}
 
     func connectToModel(viewModel: MAAViewModel) {
+        preventSystemFromSleepingIfNeeded(viewModel.preventSystemSleeping)
+        guard self.viewModel !== viewModel else { return }
+        cancellables.removeAll()
         self.viewModel = viewModel
 
         viewModel.$scheduledDailyTaskTimers
@@ -43,9 +45,6 @@ import Foundation
                 self?.refreshRunningTimersIfNecessary()
             }
             .store(in: &cancellables)
-        // Call it manually for the first time
-        preventSystemFromSleepingIfNeeded(viewModel.preventSystemSleeping)
-
         print("TaskTimerManager connected")
     }
 
@@ -143,13 +142,26 @@ import Foundation
 
     private func preventSystemFromSleepingIfNeeded(_ needed: Bool) {
         if needed {
-            sleepDisabled = IOPMAssertionCreateWithName(kIOPMAssertionTypeNoIdleSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Daily task timer need to be run all the time" as CFString, &sleepAssertionID) == kIOReturnSuccess
-            print("Disable screen sleep: \(sleepDisabled ? "successful" : "failed")")
-        } else if sleepDisabled {
-            // Enable screen sleep again
-            IOPMAssertionRelease(sleepAssertionID)
-            sleepDisabled = false
-            print("Enabled screen sleep")
+            guard sleepAssertionID == nil else { return }
+            var id: IOPMAssertionID = 0
+            let result = IOPMAssertionCreateWithName(
+                kIOPMAssertionTypeNoIdleSleep as CFString,
+                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                "Daily task timer need to be run all the time" as CFString,
+                &id
+            )
+            guard result == kIOReturnSuccess else {
+                print("Failed to prevent idle sleep: \(result)")
+                return
+            }
+            sleepAssertionID = id
+        } else if let id = sleepAssertionID {
+            let result = IOPMAssertionRelease(id)
+            guard result == kIOReturnSuccess else {
+                print("Failed to release idle sleep assertion: \(result)")
+                return
+            }
+            sleepAssertionID = nil
         }
     }
 }
