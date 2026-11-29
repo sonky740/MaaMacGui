@@ -64,14 +64,24 @@ struct TasksContent: View {
                 }
                 .disabled(true)
             case .busy:
+                RA4SettlementStopButton(control: viewModel.settlement)
                 Button(action: stop) {
                     Label("停止", systemImage: "stop.fill")
                 }
                 .help("停止")
             case .idle:
+                if let selection, let row = viewModel.tasks.first(where: { $0.id == selection }),
+                   UnattendedSession.mode(for: row) != nil, viewModel.clientChannel == .YoStarKR {
+                    Button { viewModel.startUnattended(row) } label: {
+                        Label("자동 운용 시작", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(viewModel.manualPlay)
+                    .help("선택한 작업만 시작하고 중단 시 복구합니다.")
+                }
                 Button(action: start) {
                     Label("开始", systemImage: "play.fill")
                 }
+                .disabled(viewModel.manualPlay)
                 .help("开始")
             }
         }

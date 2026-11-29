@@ -36,6 +36,8 @@ let defaultTaskConfigurations: [any MAATaskConfiguration] = [
 extension MAATaskType: Codable, CustomStringConvertible {
     var description: String {
         switch self {
+        case .UnattendedProbe:
+            return "자동 운용 화면 확인"
         case .StartUp:
             return String(localized: "开始唤醒")
         case .CloseDown:

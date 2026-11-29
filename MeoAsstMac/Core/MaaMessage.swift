@@ -12,6 +12,15 @@ import OSLog
 struct MaaMessage: Hashable {
     let code: Int
     let details: JSON
+
+    var coreStopReason: String? {
+        switch code {
+        case .InternalError: return "본체 내부 오류"
+        case .InitFailed: return "본체 초기화 실패"
+        case .ConnectionInfo where (try? details["what"] as String) == "ResolutionChanged": return "화면 해상도 변경"
+        default: return nil
+        }
+    }
 }
 
 private let logger = Logger(subsystem: "com.hguandl.MeoAsstMac", category: "MaaMessage")
@@ -167,7 +176,7 @@ extension MAAViewModel {
             }
             Task {
                 do {
-                    try await stop()
+                    try await stop(source: "MAA 연결 감시", reason: "에뮬레이터 연결이 끊어졌습니다.")
                 } catch {
                     logger.warning("Failed to stop after Disconnect: \(error)")
                 }
@@ -203,27 +212,17 @@ extension MAAViewModel {
                 return
             }
             logStore?.screencapCost = (minimum, maximum, average)
-            let level: Int
-            switch average {
-            case 800...:
-                level = 800
-            case 400...:
-                level = 400
-            default:
-                level = 0
-            }
-            guard level > logStore?.lastScreencapWarningLevel ?? 0 else {
+            guard let level = logStore?.screencapWarning.observe(average: average) else {
                 return
             }
             switch level {
-            case 800:
+            case .verySlow:
                 logWarn(.fastestWayToScreencapErrorTip(average: average))
-            case 400:
+            case .slow:
                 logWarn(.fastestWayToScreencapWarningTip(average: average))
-            default:
-                break
+            case .normal:
+                logInfo(verbatim: String(localized: "截图耗时已恢复正常。", table: "KoreanInputs"))
             }
-            logStore?.lastScreencapWarningLevel = level
 
         case "EmulatorFPS":
             guard let fps: Int = try? details["details"]["fps"] else {
@@ -318,7 +317,8 @@ extension MAAViewModel {
 
         if message.code == .TaskChainStopped {
             resetStatus()
-            logTrace(.stopped)
+            let id: Int32? = try? message.details["taskid"]
+            if recordedNormalTaskID == nil || (id != nil && id != recordedNormalTaskID) { logTrace(.stopped) }
         }
 
         guard let info = TaskChainMessage(json: message.details, context: "TaskChain") else {
@@ -694,7 +694,7 @@ extension MAAViewModel {
                 logError(.gameDrop)
                 Task {
                     do {
-                        try await stop()
+                        try await stop(source: "MAA 게임 연결 감시", reason: "게임 서버 연결이 끊어졌습니다.")
                     } catch {
                         logger.warning("Failed to stop after game disconnect: \(error)")
                     }
@@ -1545,9 +1545,9 @@ extension Int {
     /* Global Info */
 
     /// 内部错误
-    fileprivate static let InternalError = 0
+    static let InternalError = 0
     /// 初始化失败
-    fileprivate static let InitFailed = 1
+    static let InitFailed = 1
     /// 连接相关信息
     static let ConnectionInfo = 2
     /// 全部任务完成
@@ -1562,7 +1562,7 @@ extension Int {
     /// 任务链执行/识别错误
     static let TaskChainError = 10000
     /// 任务链开始
-    fileprivate static let TaskChainStart = 10001
+    static let TaskChainStart = 10001
     /// 任务链完成
     static let TaskChainCompleted = 10002
     /// 任务链额外信息
@@ -1577,7 +1577,7 @@ extension Int {
     /// 原子任务开始
     static let SubTaskStart = 20001
     /// 原子任务完成
-    fileprivate static let SubTaskCompleted = 20002
+    static let SubTaskCompleted = 20002
     /// 原子任务额外信息
     static let SubTaskExtraInfo = 20003
     /// 原子任务手动停止

@@ -24,6 +24,7 @@
 		831D248A293C9CE3005AC1CE /* MaaCore.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 831D2488293C9CE3005AC1CE /* MaaCore.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		8320E6642CFE004D00F4BC95 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 8320E6632CFE004D00F4BC95 /* Localizable.xcstrings */; };
 		F41E5E2D721E47D494C6CC88 /* RoguelikeOptions.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 19AF74AF549A4B95AD0F4A09 /* RoguelikeOptions.xcstrings */; };
+		DD8F6C4570904DCF93D2F314 /* ReclamationOptions.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D12B042FA8CF406CB12557C2 /* ReclamationOptions.xcstrings */; };
 		44BFCDF2A81252D1AF1CF37C /* KoreanInputs.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D011C569CEAE53A1A2EC5B6D /* KoreanInputs.xcstrings */; };
 		83264A2629EBC9C10074E33A /* ReclamationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83264A2529EBC9C10074E33A /* ReclamationSettingsView.swift */; };
 		83264A2929EBEBB00074E33A /* MAATaskConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83264A2829EBEBB00074E33A /* MAATaskConfiguration.swift */; };
@@ -88,9 +89,14 @@
 		8366DE0329F2F34100F715E8 /* MAAOperBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8366DE0229F2F34100F715E8 /* MAAOperBox.swift */; };
 		836E9975305338150082748D /* FightStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 836E9974305338150082748D /* FightStage.swift */; };
 		E151744A288755679AFDCCE5 /* FightDropItems.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6BCA94D9516503BB6049C2D /* FightDropItems.swift */; };
+		C69D814FB33938BA09E7C232 /* StopHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02C399F114488A2DEBA1C2D /* StopHistory.swift */; };
+		F1484D3B1EE653E86FD561D5 /* RA4SettlementControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED73952092AA612A18948630 /* RA4SettlementControl.swift */; };
+		38CE20914DB43AB8C1BB7D15 /* ManualPlayGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4563A1290E9D7019DDB8E77C /* ManualPlayGate.swift */; };
 		F80856243251596E9F2C5B61 /* KoreanInputResources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CACD3B2A7E95B1FABA04947 /* KoreanInputResources.swift */; };
 		DB5B7DB5A863508D9B82FDB2 /* InputDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5635C5DA08725C409D747819 /* InputDraft.swift */; };
 		BEEDE5283979E53CEF1F943F /* OperatorGrowthSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71C06426851665C435E17AA7 /* OperatorGrowthSession.swift */; };
+		DA923446DF4F40D2921312C1 /* UnattendedSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA923446DF4F40D2921312C2 /* UnattendedSession.swift */; };
+		DA923446DF4F40D2921312C3 /* UnattendedChain.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA923446DF4F40D2921312C4 /* UnattendedChain.swift */; };
 		E76276C721245B7934D94CF0 /* OperatorGrowthData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 034CA435EE6EE55B57CAD963 /* OperatorGrowthData.swift */; };
 		5F3A7AC18D9F978D784B2D3F /* OperatorGrowthPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97890AC156C7169C506C9BC4 /* OperatorGrowthPlanner.swift */; };
 		A11CD557D59F5C2C8F50F857 /* KoreanOperatorNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2F47D5FE2115908A53B8A93 /* KoreanOperatorNames.swift */; };
@@ -184,6 +190,7 @@
 		831D2488293C9CE3005AC1CE /* MaaCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = MaaCore.xcframework; path = ../../build/MaaCore.xcframework; sourceTree = "<group>"; };
 		8320E6632CFE004D00F4BC95 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		19AF74AF549A4B95AD0F4A09 /* RoguelikeOptions.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = RoguelikeOptions.xcstrings; sourceTree = "<group>"; };
+		D12B042FA8CF406CB12557C2 /* ReclamationOptions.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = ReclamationOptions.xcstrings; sourceTree = "<group>"; };
 		D011C569CEAE53A1A2EC5B6D /* KoreanInputs.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = KoreanInputs.xcstrings; sourceTree = "<group>"; };
 		83264A2529EBC9C10074E33A /* ReclamationSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReclamationSettingsView.swift; sourceTree = "<group>"; };
 		83264A2829EBEBB00074E33A /* MAATaskConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MAATaskConfiguration.swift; sourceTree = "<group>"; };
@@ -248,9 +255,14 @@
 		8368855029BD851F00C5B999 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 		836E9974305338150082748D /* FightStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FightStage.swift; sourceTree = "<group>"; };
 		E6BCA94D9516503BB6049C2D /* FightDropItems.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FightDropItems.swift; sourceTree = "<group>"; };
+		C02C399F114488A2DEBA1C2D /* StopHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StopHistory.swift; sourceTree = "<group>"; };
+		ED73952092AA612A18948630 /* RA4SettlementControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RA4SettlementControl.swift; sourceTree = "<group>"; };
+		4563A1290E9D7019DDB8E77C /* ManualPlayGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManualPlayGate.swift; sourceTree = "<group>"; };
 		4CACD3B2A7E95B1FABA04947 /* KoreanInputResources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KoreanInputResources.swift; sourceTree = "<group>"; };
 		5635C5DA08725C409D747819 /* InputDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputDraft.swift; sourceTree = "<group>"; };
 		71C06426851665C435E17AA7 /* OperatorGrowthSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OperatorGrowthSession.swift; sourceTree = "<group>"; };
+		DA923446DF4F40D2921312C2 /* UnattendedSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnattendedSession.swift; sourceTree = "<group>"; };
+		DA923446DF4F40D2921312C4 /* UnattendedChain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnattendedChain.swift; sourceTree = "<group>"; };
 		034CA435EE6EE55B57CAD963 /* OperatorGrowthData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OperatorGrowthData.swift; sourceTree = "<group>"; };
 		97890AC156C7169C506C9BC4 /* OperatorGrowthPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OperatorGrowthPlanner.swift; sourceTree = "<group>"; };
 		F2F47D5FE2115908A53B8A93 /* KoreanOperatorNames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KoreanOperatorNames.swift; sourceTree = "<group>"; };
@@ -524,9 +536,14 @@
 				836E997630534A200082748D /* StageActivity.swift */,
 				836E9974305338150082748D /* FightStage.swift */,
 				E6BCA94D9516503BB6049C2D /* FightDropItems.swift */,
+				C02C399F114488A2DEBA1C2D /* StopHistory.swift */,
+				ED73952092AA612A18948630 /* RA4SettlementControl.swift */,
+				4563A1290E9D7019DDB8E77C /* ManualPlayGate.swift */,
 				4CACD3B2A7E95B1FABA04947 /* KoreanInputResources.swift */,
 				5635C5DA08725C409D747819 /* InputDraft.swift */,
 				71C06426851665C435E17AA7 /* OperatorGrowthSession.swift */,
+				DA923446DF4F40D2921312C2 /* UnattendedSession.swift */,
+				DA923446DF4F40D2921312C4 /* UnattendedChain.swift */,
 				034CA435EE6EE55B57CAD963 /* OperatorGrowthData.swift */,
 				97890AC156C7169C506C9BC4 /* OperatorGrowthPlanner.swift */,
 				F2F47D5FE2115908A53B8A93 /* KoreanOperatorNames.swift */,
@@ -542,6 +559,7 @@
 			children = (
 				8320E6632CFE004D00F4BC95 /* Localizable.xcstrings */,
 				19AF74AF549A4B95AD0F4A09 /* RoguelikeOptions.xcstrings */,
+				D12B042FA8CF406CB12557C2 /* ReclamationOptions.xcstrings */,
 				D011C569CEAE53A1A2EC5B6D /* KoreanInputs.xcstrings */,
 			);
 			path = Resources;
@@ -664,6 +682,7 @@
 			files = (
 				8320E6642CFE004D00F4BC95 /* Localizable.xcstrings in Resources */,
 				F41E5E2D721E47D494C6CC88 /* RoguelikeOptions.xcstrings in Resources */,
+				DD8F6C4570904DCF93D2F314 /* ReclamationOptions.xcstrings in Resources */,
 				44BFCDF2A81252D1AF1CF37C /* KoreanInputs.xcstrings in Resources */,
 				83FF5A9C2978FE27000AE831 /* resource in Resources */,
 				833786D628F188D900D39D6F /* Preview Assets.xcassets in Resources */,
@@ -745,9 +764,14 @@
 				83264A2629EBC9C10074E33A /* ReclamationSettingsView.swift in Sources */,
 				836E9975305338150082748D /* FightStage.swift in Sources */,
 				E151744A288755679AFDCCE5 /* FightDropItems.swift in Sources */,
+				C69D814FB33938BA09E7C232 /* StopHistory.swift in Sources */,
+				F1484D3B1EE653E86FD561D5 /* RA4SettlementControl.swift in Sources */,
+				38CE20914DB43AB8C1BB7D15 /* ManualPlayGate.swift in Sources */,
 				F80856243251596E9F2C5B61 /* KoreanInputResources.swift in Sources */,
 				DB5B7DB5A863508D9B82FDB2 /* InputDraft.swift in Sources */,
 				BEEDE5283979E53CEF1F943F /* OperatorGrowthSession.swift in Sources */,
+				DA923446DF4F40D2921312C1 /* UnattendedSession.swift in Sources */,
+				DA923446DF4F40D2921312C3 /* UnattendedChain.swift in Sources */,
 				E76276C721245B7934D94CF0 /* OperatorGrowthData.swift in Sources */,
 				5F3A7AC18D9F978D784B2D3F /* OperatorGrowthPlanner.swift in Sources */,
 				A11CD557D59F5C2C8F50F857 /* KoreanOperatorNames.swift in Sources */,

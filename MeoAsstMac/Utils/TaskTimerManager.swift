@@ -97,8 +97,9 @@ import Foundation
         let nextScheduledDate = createScheduledDate(hour: timerConfig.hour, minute: timerConfig.minute)
         let oneDayInterval = TimeInterval(24 * 3600)
         let timer = Timer(fire: nextScheduledDate, interval: oneDayInterval, repeats: true) { [weak self] _ in
+            guard let permit = try? ManualPlayGate.shared.permit() else { return }
             Task { @MainActor in
-                self?.startDailyTaskIfNeeded(config: timerConfig)
+                await self?.startDailyTaskIfNeeded(config: timerConfig, permit: permit)
             }
         }
         DispatchQueue.main.async {
@@ -126,7 +127,7 @@ import Foundation
         }
     }
 
-    private func startDailyTaskIfNeeded(config: MAAViewModel.DailyTaskTimer) {
+    private func startDailyTaskIfNeeded(config: MAAViewModel.DailyTaskTimer, permit: UInt64) async {
         guard let viewModel else {
             print("Skip scheduled daily task timer, due to missing viewModel. Timer id: \(config.id)")
             return
@@ -137,10 +138,7 @@ import Foundation
             return
         }
 
-        Task {
-            await viewModel.tryStartTasks()
-            print("Started daily task by shcedmed timer (\(config.uniqueKey)")
-        }
+        await viewModel.tryStartTasks(timerPermit: permit)
     }
 
     private func preventSystemFromSleepingIfNeeded(_ needed: Bool) {

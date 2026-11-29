@@ -64,12 +64,14 @@ extension MAAProvider {
 
 actor MAAHandle {
     private nonisolated(unsafe) var handle: AsstHandle!
+    private let inputPermit: UInt64
 
     nonisolated let messages: AsyncStream<MaaMessage>
     private let continuation: AsyncStream<MaaMessage>.Continuation
     private var pendingCalls = [AsstAsyncCallId: CheckedContinuation<JSON, Error>]()
 
     init(options: MAAInstanceOptions = [:]) async throws {
+        inputPermit = try ManualPlayGate.shared.permit()
         (messages, continuation) = AsyncStream<MaaMessage>.makeStream()
 
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
@@ -132,9 +134,18 @@ actor MAAHandle {
         continuation.resume(returning: info)
     }
 
-    private func waitFor(_ call: @autoclosure () -> AsstAsyncCallId) async throws -> JSON {
+    private func expireCall(_ id: AsstAsyncCallId) {
+        pendingCalls.removeValue(forKey: id)?.resume(throwing: MaaCoreError.asyncCallFailed)
+    }
+
+    private func waitFor(_ call: @autoclosure () throws -> AsstAsyncCallId, timeout: Duration? = nil) async throws -> JSON {
         try await withCheckedThrowingContinuation { continuation in
-            let callID = call()
+            let callID: AsstAsyncCallId
+            do { callID = try call() }
+            catch {
+                continuation.resume(throwing: error)
+                return
+            }
             guard callID != 0 else {
                 continuation.resume(throwing: MaaCoreError.asyncCallFailed)
                 return
@@ -143,7 +154,17 @@ actor MAAHandle {
                 fatalError("Duplicated pending calls")
             }
             pendingCalls[callID] = continuation
+            if let timeout {
+                Task { [weak self] in
+                    try await Task.sleep(for: timeout)
+                    await self?.expireCall(callID)
+                }
+            }
         }
+    }
+
+    func requestSettlementStop(taskID: Int32) -> Bool {
+        AsstSetTaskParams(handle, taskID, #"{"stop_after_settlement":true}"#).isTrue
     }
 
     func appendTask(type: MAATaskType, params: String) throws -> Int32 {
@@ -155,8 +176,10 @@ actor MAAHandle {
         }
     }
 
-    func connect(adbPath: String, address: String, profile: String) async throws {
-        let info = try await waitFor(AsstAsyncConnect(handle, adbPath, address, profile, 0))
+    func connect(adbPath: String, address: String, profile: String, timeout: Duration? = nil) async throws {
+        let info = try await waitFor(try ManualPlayGate.shared.withPermit(inputPermit) {
+            AsstAsyncConnect(handle, adbPath, address, profile, 0)
+        }, timeout: timeout)
 
         guard try info["details"]["ret"] else {
             throw MaaCoreError.connectFailed
@@ -164,7 +187,8 @@ actor MAAHandle {
     }
 
     func start() throws {
-        guard AsstStart(handle).isTrue else {
+        let started = try ManualPlayGate.shared.withPermit(inputPermit) { AsstStart(handle).isTrue }
+        guard started else {
             throw MaaCoreError.startFailed
         }
     }
@@ -195,6 +219,34 @@ actor MAAHandle {
         return image
     }
 
+    func recognitionEvidence(taskID: Int32) throws -> StopRecognition? {
+        var bytes = Data(count: 1024 * 1024)
+        for _ in 0..<2 {
+            let size = bytes.withUnsafeMutableBytes { buffer in
+                AsstGetRecognitionEvidence(handle, taskID, buffer.baseAddress, AsstSize(buffer.count))
+            }
+            if size == 0 { return nil }
+            guard size <= 16 * 1024 * 1024 else { throw MaaCoreError.getImageFailed }
+            if size <= bytes.count {
+                bytes.removeLast(bytes.count - Int(size))
+                return try StopRecognition(packet: bytes, taskID: taskID)
+            }
+            bytes = Data(count: Int(size))
+        }
+        throw MaaCoreError.getImageFailed
+    }
+
+    func freshScreenHash() async throws -> Int {
+        let info = try await waitFor(AsstAsyncScreencap(handle, 0), timeout: .seconds(10))
+        guard try info["details"]["ret"] else { throw MaaCoreError.getImageFailed }
+        var bytes = [UInt8](repeating: 0, count: 8 * 1024 * 1024)
+        let count = bytes.withUnsafeMutableBytes { buffer in
+            AsstGetImage(handle, buffer.baseAddress, AsstSize(buffer.count))
+        }
+        guard count > 0, count <= bytes.count else { throw MaaCoreError.getImageFailed }
+        return bytes.prefix(Int(count)).hashValue
+    }
+
     var connected: Bool {
         AsstConnected(handle).isTrue
     }
@@ -206,6 +258,7 @@ actor MAAHandle {
 
 enum MAATaskType: String {
     case StartUp
+    case UnattendedProbe
     case CloseDown
     case Recruit
     case Infrast
@@ -244,6 +297,7 @@ enum MAAInstanceOptionKey: Int32 {
     case DeploymentWithPause = 3
     case AdbLiteEnabled = 4
     case KillAdbOnExit = 5
+    case LocalRecognitionEvidence = 1001
 }
 
 typealias MAAInstanceOptions = [MAAInstanceOptionKey: String]

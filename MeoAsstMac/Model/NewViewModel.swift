@@ -47,12 +47,13 @@ import Observation
     }
 
     private(set) var logs = [MAALog]()
+    @MainActor var stopHistory: StopHistory { parent.stopHistory }
     var trackTail = false
     @ObservationIgnored private var logStoreContinuation: AsyncStream<MAALog>.Continuation?
     @ObservationIgnored private var logStoreTask: Task<Void, Never>?
 
     var screencapCost: (min: Int, max: Int, avg: Int)?
-    @ObservationIgnored var lastScreencapWarningLevel = 0
+    @ObservationIgnored var screencapWarning = ScreencapWarning()
     @ObservationIgnored var hasPrintedFPSHighTip = false
     @ObservationIgnored var taskStartTime: Date?
     @ObservationIgnored var sanityReport: SanityReport?
@@ -128,6 +129,7 @@ extension NewViewModel {
     }
 
     nonisolated(nonsending) func startCopilot() async throws {
+        let permit = try ManualPlayGate.shared.permit()
         copilotStartToken = UUID()
 
         var config = copilot.config
@@ -179,7 +181,7 @@ extension NewViewModel {
             return
         }
 
-        try await parent.startCopilot(type: type, params: params)
+        try await parent.startCopilot(type: type, params: params, permit: permit)
     }
 
     nonisolated(nonsending) func recognizeVideo(url: URL) async throws {
@@ -219,7 +221,7 @@ protocol LogStore: AnyObject {
     func setDailyTasksDetailMode(_ mode: MAAViewModel.DailyTasksDetailMode)
 
     var screencapCost: (min: Int, max: Int, avg: Int)? { get set }
-    var lastScreencapWarningLevel: Int { get set }
+    var screencapWarning: ScreencapWarning { get set }
     var hasPrintedFPSHighTip: Bool { get set }
     var recruitConfirmTimes: Int { get set }
     var stoneUsedTimes: Int { get set }

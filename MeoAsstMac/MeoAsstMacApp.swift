@@ -5,6 +5,7 @@
 //  Created by hguandl on 8/10/2022.
 //
 
+import CoreServices
 import Sparkle
 import SwiftUI
 
@@ -28,7 +29,9 @@ struct MeoAsstMacApp: App {
         let isRelease = true
         #endif
         updaterController = .init(startingUpdater: isRelease, updaterDelegate: updaterDelegate, userDriverDelegate: nil)
-        appDelegate.beforeTermination = {
+        appDelegate.keepManualPlayMenu = { viewModel.manualPlay }
+        appDelegate.beforeTermination = { systemLogout in
+            await viewModel.stopForTermination(systemLogout: systemLogout)
             await newModel.waitLogStoreToFinish()
         }
     }
@@ -53,14 +56,41 @@ struct MeoAsstMacApp: App {
             TaskCommands(viewModel: appViewModel)
         }
 
+        MenuBarExtra {
+            Toggle(isOn: Binding(get: { appViewModel.manualPlay }, set: { enabled in
+                Task { await appViewModel.setManualPlay(enabled) }
+            })) {
+                Text(verbatim: "직접 플레이")
+            }
+            .disabled(appViewModel.changingManualPlay)
+            if appViewModel.manualPlaySaveFailed {
+                Button("차단 상태 다시 저장") { appViewModel.persistManualPlay() }
+                    .disabled(appViewModel.changingManualPlay)
+            }
+        } label: {
+            if appViewModel.changingManualPlay {
+                Text(verbatim: "직접 플레이 전환 중")
+            } else if appViewModel.manualPlaySaveFailed {
+                Text(verbatim: "이번 실행에서만 차단")
+            } else if appViewModel.manualPlay {
+                Label("직접 플레이 중", systemImage: "gamecontroller.fill")
+                    .labelStyle(.titleAndIcon)
+            } else {
+                Label("MAA", systemImage: "gamecontroller")
+                    .labelStyle(.iconOnly)
+            }
+        }
+
         Settings {
             TabView {
                 ConnectionSettingsView()
+                    .disabled(appViewModel.unattended.running)
                     .tabItem {
                         Label("连接设置", systemImage: "rectangle.connected.to.line.below")
                     }
 
                 GameSettingsView()
+                    .disabled(appViewModel.unattended.running)
                     .tabItem {
                         Label("游戏设置", systemImage: "gamecontroller")
                     }
@@ -94,7 +124,8 @@ final class MaaUpdaterDelegate: NSObject, SPUUpdaterDelegate {
 }
 
 private class AppDelegate: NSObject, NSApplicationDelegate {
-    fileprivate var beforeTermination: (() async -> Void)?
+    fileprivate var keepManualPlayMenu: (() -> Bool)?
+    fileprivate var beforeTermination: ((Bool) async -> Void)?
     private var terminationTask: Task<Void, Never>?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -105,8 +136,10 @@ private class AppDelegate: NSObject, NSApplicationDelegate {
         guard let beforeTermination else { return .terminateNow }
         if terminationTask != nil { return .terminateLater }
 
+        let reason = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.enumCodeValue
+        let systemLogout = [kAEShutDown, kAERestart, kAEReallyLogOut, kAELogOut].contains { reason == OSType($0) }
         terminationTask = Task {
-            await beforeTermination()
+            await beforeTermination(systemLogout)
             sender.reply(toApplicationShouldTerminate: true)
         }
 
@@ -114,6 +147,6 @@ private class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        keepManualPlayMenu?() != true
     }
 }
