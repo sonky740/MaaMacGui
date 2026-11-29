@@ -86,6 +86,34 @@ struct CheckUnattendedSession {
             try await UnattendedPreparation.prepare(mode: mode, foreground: { true },
                 probe: { $0 == "Battle" || ($0 == mode.rawValue && ready) },
                 startGame: { _ in fatalError("started during battle") }, waitForBattle: { ready = true })
+            var sample = 0
+            func observeBattle(_ screens: [String], cancelAt: Int? = nil) async throws {
+                sample = 0
+                try await UnattendedPreparation.prepare(mode: mode, foreground: { true }, probe: { name in
+                    if screens[sample] == "Protected" { throw UnattendedFailure.protectedScreen }
+                    return screens[sample] == name
+                }, startGame: { _ in fatalError("sent input during battle transition") }, waitForBattle: {
+                    sample += 1
+                    if sample == cancelAt { throw CancellationError() }
+                    precondition(screens.indices.contains(sample), "waited past the last sample")
+                })
+            }
+            try await observeBattle(["Battle", "Unknown", "Unknown", mode.rawValue])
+            precondition(sample == 3)
+            try await observeBattle(["Battle", "Unknown", "Battle", "Unknown", "Unknown", mode.rawValue])
+            precondition(sample == 5)
+            do {
+                try await observeBattle(["Battle", "Unknown", "Unknown", "Title"])
+                fatalError("accepted an unconfirmed battle transition")
+            } catch UnattendedFailure.unknownScreen { precondition(sample == 3) }
+            do {
+                try await observeBattle(["Battle", "Unknown", "Protected"])
+                fatalError("accepted a protected battle transition")
+            } catch UnattendedFailure.protectedScreen { precondition(sample == 2) }
+            do {
+                try await observeBattle(["Battle", "Unknown"], cancelAt: 2)
+                fatalError("ignored cancellation during a battle transition")
+            } catch is CancellationError { precondition(sample == 2) }
             do {
                 try await UnattendedPreparation.prepare(mode: mode, foreground: { true }, probe: { _ in false },
                     startGame: { _ in fatalError("unknown screen input") }, waitForBattle: { fatalError() })
