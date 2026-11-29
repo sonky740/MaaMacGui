@@ -111,12 +111,18 @@ enum UnattendedPreparation {
         // A native read-only probe also verifies that the core supports guarded input.
         var ready = try await probe(mode.rawValue)
         if gameVisible && !ready, try await probe("Battle") {
-            // 180 samples at 10 seconds each. The waiting task also checks for cancellation.
+            var consecutiveUnknown = 0
             for _ in 0..<180 {
                 try await waitForBattle()
                 ready = try await probe(mode.rawValue)
                 if ready { break }
-                if try await !probe("Battle") { break }
+                if try await probe("Battle") {
+                    consecutiveUnknown = 0
+                } else {
+                    // Battle results can take two more 10-second samples to reach the target.
+                    consecutiveUnknown += 1
+                    if consecutiveUnknown == 3 { break }
+                }
             }
             guard ready else { throw UnattendedFailure.unknownScreen }
         }
