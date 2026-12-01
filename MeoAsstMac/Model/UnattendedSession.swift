@@ -20,6 +20,7 @@ final class UnattendedSession {
 
     private let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Unattended", isDirectory: true)
+    private let hostSignals = Result { try UnattendedSignals.currentUser() }
     private weak var model: MAAViewModel?
     private var session: Session?
     private var job: Task<Void, Never>?
@@ -52,7 +53,18 @@ final class UnattendedSession {
     }
 
     private func save() throws {
-        if let session { try write(session, to: "session.json") }
+        let manualPlay = ManualPlayGate.shared.isEnabled
+        if session?.active == true, session?.settlementStop != true, !manualPlay {
+            session?.wakeSignalVersion = 1
+        }
+        guard let session else { try disarmHost(); return }
+        try hostSignals.get().save(session, manualPlay: manualPlay) {
+            try write(session, to: "session.json")
+        }
+    }
+
+    func disarmHost() throws {
+        try hostSignals.get().disarm()
     }
 
     private var settlementHolds: SettlementTimerHolds {
@@ -60,6 +72,7 @@ final class UnattendedSession {
     }
 
     func holdAfterSettlement(profile: String) throws {
+        if running { try disarmHost() }
         try settlementHolds.set(true, profile: profile)
         if running {
             session?.settlementStop = true
@@ -76,6 +89,7 @@ final class UnattendedSession {
     func handBackToManual(profile: String) throws {
         try settlementHolds.set(false, profile: profile)
         guard let session, !running, !session.active, session.profile == profile else { return }
+        try disarmHost()
         try FileManager.default.removeItem(at: directory.appendingPathComponent("session.json"))
         self.session = nil
     }
@@ -98,9 +112,10 @@ final class UnattendedSession {
         guard !running else { return }
         self.model = model
         do {
+            guard !model.manualPlay else { try disarmHost(); return }
             session = try JSONDecoder().decode(Session.self, from: Data(contentsOf: directory.appendingPathComponent("session.json")))
-            guard let saved = session, saved.active else { return }
-            if try saved.settlementStop == true || settlementHolds.profiles().contains(saved.profile) {
+            guard let saved = session, saved.active else { try disarmHost(); return }
+            if try saved.settlementStop == true || settlementHolds.profiles().contains(saved.profile) || !hostSignals.get().permits(saved) {
                 finish(reason: nil)
                 return
             }
@@ -108,8 +123,8 @@ final class UnattendedSession {
             try validate()
             try chargeRetry()
             launch()
-        } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
-            return
+        } catch CocoaError.fileReadNoSuchFile {
+            do { try disarmHost() } catch { model.logError(verbatim: error.localizedDescription) }
         } catch {
             finish(reason: (error as? Failure) ?? .configuration)
         }
@@ -250,7 +265,9 @@ final class UnattendedSession {
             try save()
             if let reason {
                 if let s = session {
-                    try write(Incident(mode: s.mode, reason: reason.rawValue, phase: phase, attempts: s.attempts, events: events), to: "incident.json")
+                    let incident = Incident(mode: s.mode, reason: reason.rawValue, phase: phase, attempts: s.attempts, events: events)
+                    try write(incident, to: "incident.json")
+                    try hostSignals.get().write(incident, to: "incident.json")
                 }
                 model?.logError(verbatim: "자동 운용 중지 (\(reason.rawValue))")
             } else {
@@ -267,13 +284,16 @@ final class UnattendedSession {
             guard !preserveIntent else { return }
             do {
                 let file = directory.appendingPathComponent("session.json")
-                guard FileManager.default.fileExists(atPath: file.path) else { return }
-                var saved = try JSONDecoder().decode(Session.self, from: Data(contentsOf: file))
-                if saved.active {
-                    saved.active = false
-                    try write(saved, to: "session.json")
-                    session = saved
-                }
+                let contents: Data
+                do { contents = try Data(contentsOf: file) }
+                catch CocoaError.fileReadNoSuchFile { try disarmHost(); return }
+                var saved: Session
+                do { saved = try JSONDecoder().decode(Session.self, from: contents) }
+                catch { try disarmHost(); throw error }
+                guard saved.active else { try disarmHost(); return }
+                saved.active = false
+                try hostSignals.get().save(saved, manualPlay: false) { try write(saved, to: "session.json") }
+                session = saved
             } catch {
                 model?.logError(verbatim: error.localizedDescription)
             }

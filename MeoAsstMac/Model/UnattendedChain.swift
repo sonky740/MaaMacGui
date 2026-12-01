@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // A single Core handle may still deliver messages from a previous operation.
@@ -55,6 +56,7 @@ struct UnattendedIntent<Row: Codable & Equatable>: Codable {
     var progressID = UUID()
     var lastMilestone: String?
     var settlementStop: Bool?
+    var wakeSignalVersion: Int?
 
     mutating func recordProgress(task: String, completed: Bool, what: String, stageName: String?) -> Bool {
         let milestone: String
@@ -85,6 +87,86 @@ struct UnattendedIntent<Row: Codable & Equatable>: Codable {
     }
 
     func shouldDisarm(systemLogout: Bool) -> Bool { active && !systemLogout }
+}
+
+struct UnattendedSignals {
+    struct Wake: Codable {
+        var version = 1
+        let id: UUID
+        let progressID: UUID
+        let mode: UnattendedMode
+        var active = true
+    }
+
+    let directory: URL
+
+    static func currentUser() throws -> Self {
+        // Foundation returns the sandbox container even for the current account's named home.
+        var entry = passwd()
+        var result: UnsafeMutablePointer<passwd>?
+        var buffer = [CChar](repeating: 0, count: max(16384, sysconf(_SC_GETPW_R_SIZE_MAX)))
+        let home = try buffer.withUnsafeMutableBufferPointer { bytes -> String in
+            guard let base = bytes.baseAddress else { throw CocoaError(.fileReadUnknown) }
+            let status = getpwuid_r(getuid(), &entry, base, bytes.count, &result)
+            guard status == 0, result != nil, let path = entry.pw_dir else { throw CocoaError(.fileReadUnknown) }
+            return String(cString: path)
+        }
+        return Self(directory: URL(fileURLWithPath: home, isDirectory: true)
+            .appendingPathComponent("Library/Application Support/MAA-unattended-signals", isDirectory: true))
+    }
+
+    var manualMarker: URL { directory.appendingPathComponent("manual-play.lock") }
+    func blockManualPlay() throws {
+        try ensureDirectory()
+        try Data().write(to: manualMarker, options: .atomic)
+    }
+
+    private var wake: URL { directory.appendingPathComponent("wake.json") }
+
+    func disarm(then persist: () throws -> Void = {}) throws {
+        let status = unlink(wake.path)
+        let error = errno
+        // An unavailable host directory must not keep the private session active.
+        try persist()
+        if status != 0 && error != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO) }
+    }
+
+    func permits<Row>(_ session: UnattendedIntent<Row>) throws -> Bool {
+        guard session.wakeSignalVersion == nil || session.wakeSignalVersion == 1 else { return false }
+        do {
+            let saved = try JSONDecoder().decode(Wake.self, from: Data(contentsOf: wake))
+            return saved.active && saved.version == 1 && saved.id == session.id && saved.mode == session.mode
+        } catch CocoaError.fileReadNoSuchFile { return session.wakeSignalVersion == nil }
+    }
+
+    private func ensureDirectory() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+    }
+
+    func write<T: Encodable>(_ value: T, to name: String) throws {
+        try ensureDirectory()
+        try JSONEncoder().encode(value).write(to: directory.appendingPathComponent(name), options: .atomic)
+    }
+
+    func save<Row>(_ session: UnattendedIntent<Row>, manualPlay: Bool, persist: () throws -> Void) throws {
+        let mayWake = session.active && session.settlementStop != true && !manualPlay
+        // A stop must survive a crash between the public signal and the private session write.
+        guard mayWake else {
+            if session.wakeSignalVersion == nil {
+                // Legacy sessions interpret a missing wake file as first-time migration.
+                let revoked = Wake(id: session.id, progressID: session.progressID, mode: session.mode, active: false)
+                let published = Result { try write(revoked, to: "wake.json") }
+                try persist()
+                try published.get()
+            } else {
+                try disarm(then: persist)
+            }
+            return
+        }
+        try persist()
+        try write(Wake(id: session.id, progressID: session.progressID, mode: session.mode), to: "wake.json")
+    }
 }
 
 @MainActor

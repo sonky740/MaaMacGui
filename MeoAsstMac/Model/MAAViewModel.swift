@@ -212,7 +212,7 @@ extension MAAViewModel {
         try await waitForInputResources()
         initialized = true
         status = .idle
-        if !manualPlay { unattended.restore(using: self) }
+        unattended.restore(using: self)
     }
 
     func ensureHandle(requireConnect: Bool = true) async throws -> MAAHandle {

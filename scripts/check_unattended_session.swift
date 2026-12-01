@@ -44,6 +44,64 @@ struct CheckUnattendedSession {
         intent.active = false
         precondition(!matches(intent, row: "selected-row", mode: .mizuki))
 
+        let signals = UnattendedSignals(directory: dir.appendingPathComponent("signals"))
+        let wakeFile = signals.directory.appendingPathComponent("wake.json")
+        func canRestore(_ value: UnattendedIntent<String>) throws -> Bool { try signals.permits(value) }
+        var waking = UnattendedIntent(mode: .mizuki, row: "private-row", profile: "private-profile", address: "private-address")
+        let canMigrate = try canRestore(waking)
+        precondition(canMigrate)
+        waking.active = false
+        do {
+            try signals.save(waking, manualPlay: false) { throw CocoaError(.fileWriteUnknown) }
+            fatalError("lost early legacy stop")
+        } catch CocoaError.fileWriteUnknown {}
+        waking.active = true
+        let revokedLegacy = try canRestore(waking)
+        precondition(!revokedLegacy)
+        try signals.disarm()
+        waking.wakeSignalVersion = 1
+        let missing = try canRestore(waking)
+        precondition(!missing)
+        do {
+            try signals.save(waking, manualPlay: false) { throw CocoaError(.fileWriteUnknown) }
+            fatalError("published before private save")
+        } catch CocoaError.fileWriteUnknown {}
+        precondition(!FileManager.default.fileExists(atPath: wakeFile.path))
+        try signals.save(waking, manualPlay: false) {}
+        let payload = try JSONSerialization.jsonObject(with: Data(contentsOf: wakeFile)) as! [String: Any]
+        precondition(Set(payload.keys) == ["id", "mode", "progressID", "version", "active"])
+        let matchesWake = try canRestore(waking)
+        precondition(matchesWake)
+        var different = waking
+        different.id = UUID()
+        let mismatched = try canRestore(different)
+        precondition(!mismatched)
+        waking.settlementStop = true
+        do {
+            try signals.save(waking, manualPlay: false) {
+                precondition(!FileManager.default.fileExists(atPath: wakeFile.path))
+                throw CocoaError(.fileWriteUnknown)
+            }
+            fatalError("ignored private write failure")
+        } catch CocoaError.fileWriteUnknown {}
+        waking.settlementStop = false
+        let afterInterruptedStop = try canRestore(waking)
+        precondition(!afterInterruptedStop)
+        try signals.save(waking, manualPlay: true) {}
+        precondition(!FileManager.default.fileExists(atPath: wakeFile.path))
+        try signals.save(waking, manualPlay: false) {}
+        waking.active = false
+        try signals.save(waking, manualPlay: false) {}
+        precondition(!FileManager.default.fileExists(atPath: wakeFile.path))
+
+        try FileManager.default.createDirectory(at: wakeFile, withIntermediateDirectories: false)
+        var savedStop = false
+        do {
+            try signals.save(waking, manualPlay: false) { savedStop = true }
+            fatalError("ignored inaccessible wake file")
+        } catch is POSIXError {}
+        precondition(savedStop)
+
         var ra = UnattendedIntent(mode: .ra4, row: "ra", profile: "Default", address: "127.0.0.1:5555")
         precondition(ra.recordProgress(task: "RA4-DeployGatheringBasePrompt", completed: true, what: "", stageName: nil))
         precondition(ra.chargeRetry())

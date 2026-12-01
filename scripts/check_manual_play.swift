@@ -43,6 +43,17 @@ enum ManualPlayTests {
         precondition(!ManualPlayGate(directory: invalidDirectory).isEnabled)
         try failingGate.enable()
         precondition(ManualPlayGate(directory: invalidDirectory).isEnabled)
+        let signals = UnattendedSignals(directory: dir.appendingPathComponent("signals"))
+        let privateDir = dir.appendingPathComponent("private")
+        let mirrored = ManualPlayGate(directory: privateDir, signals: .success(signals))
+        try Data().write(to: privateDir)
+        do { try mirrored.enable(); fatalError("ignored private marker failure") } catch {}
+        precondition(FileManager.default.fileExists(atPath: signals.manualMarker.path))
+        try FileManager.default.removeItem(at: privateDir)
+        let restarted = ManualPlayGate(directory: privateDir, signals: .success(signals))
+        precondition(restarted.isEnabled)
+        try restarted.disable()
+        precondition(!ManualPlayGate(directory: privateDir, signals: .success(signals)).isEnabled)
         print("manual-play persistence, blocked starts, intent disarm, stale permits and failed writes passed")
     }
 }
